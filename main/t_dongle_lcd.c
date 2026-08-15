@@ -12,6 +12,7 @@
 static const char *TAG = "lcd";
 
 static esp_lcd_panel_handle_t panel = NULL;
+static volatile bool color_transfer_done = false;
 
 // Internal cursor for printing text
 static int lcd_cursor_x = 0;
@@ -127,6 +128,42 @@ static const uint8_t font_5x7[95][5] = {
     /* 7E '~' */ {0x08, 0x04, 0x08, 0x10, 0x08},
 };
 
+/* esp_lcd's SPI color transfers are asynchronous.  In particular, a text
+ * glyph must not leave the stack while DMA is still reading it. */
+static bool lcd_color_transfer_done(esp_lcd_panel_io_handle_t panel_io,
+                                    esp_lcd_panel_io_event_data_t *edata,
+                                    void *user_ctx)
+{
+    (void)panel_io;
+    (void)edata;
+
+    *(volatile bool *)user_ctx = true;
+    return false;
+}
+
+static esp_err_t lcd_draw_bitmap(int x_start, int y_start, int x_end,
+                                 int y_end, const void *pixels)
+{
+    if (panel == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    color_transfer_done = false;
+    esp_err_t err = esp_lcd_panel_draw_bitmap(panel, x_start, y_start,
+                                               x_end, y_end, pixels);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* The longest transfer is a full frame (about 10 ms at 20 MHz).  Polling
+     * here keeps the pixel-buffer lifetime rule local without coupling this
+     * small driver to FreeRTOS synchronization APIs. */
+    while (!color_transfer_done) {
+    }
+
+    return ESP_OK;
+}
+
 esp_err_t lcd_init(void)
 {
     esp_err_t err;
@@ -189,6 +226,17 @@ esp_err_t lcd_init(void)
         return err;
     }
 
+    const esp_lcd_panel_io_callbacks_t io_callbacks = {
+        .on_color_trans_done = lcd_color_transfer_done,
+    };
+    err = esp_lcd_panel_io_register_event_callbacks(
+        io, &io_callbacks, (void *)&color_transfer_done);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "registering LCD transfer callback failed: %s",
+                 esp_err_to_name(err));
+        return err;
+    }
+
     /*
      * ST7735 controller.
      */
@@ -214,6 +262,7 @@ esp_err_t lcd_init(void)
      */
     ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(panel, true));
     ESP_ERROR_CHECK(esp_lcd_panel_mirror(panel, true, false));
+    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel, LCD_X_GAP, LCD_Y_GAP));
 
     /*
      * Turn display on, then enable backlight.
@@ -235,8 +284,7 @@ esp_err_t lcd_fill(uint16_t color)
         pixels[i] = color;
     }
 
-    return esp_lcd_panel_draw_bitmap(
-        panel,
+    return lcd_draw_bitmap(
         0,
         0,
         LCD_WIDTH,
@@ -273,7 +321,7 @@ void lcd_cursor_linefeed(void)
 {
     lcd_cursor_y += font_height;
 
-    if (lcd_cursor_y > LCD_HEIGHT) {
+    if (lcd_cursor_y >= LCD_HEIGHT) {
         lcd_cursor_y = 0;
     }
 }
@@ -305,7 +353,9 @@ esp_err_t lcd_draw_char(char c, uint16_t fg, uint16_t bg)
         c = '?';
     }
 
-    if (lcd_cursor_y + 8 > LCD_HEIGHT) {
+    if (lcd_cursor_x < 0 || lcd_cursor_y < 0 ||
+        lcd_cursor_x + font_width > LCD_WIDTH ||
+        lcd_cursor_y + font_height > LCD_HEIGHT) {
         return ESP_ERR_INVALID_SIZE;
     }
 
@@ -327,8 +377,7 @@ esp_err_t lcd_draw_char(char c, uint16_t fg, uint16_t bg)
         }
     }
 
-    esp_err_t err = esp_lcd_panel_draw_bitmap(
-        panel,
+    esp_err_t err = lcd_draw_bitmap(
         lcd_cursor_x,
         lcd_cursor_y,
         lcd_cursor_x + font_width,
@@ -352,6 +401,11 @@ esp_err_t lcd_draw_text(const char *text, uint16_t fg, uint16_t bg)
     while (*text != '\0') {
         if (*text == '\n') {
             lcd_cursor_crlf();
+            text++;
+            continue;
+        }
+        if (*text == '\r') {
+            lcd_cursor_carriagereturn();
             text++;
             continue;
         }
