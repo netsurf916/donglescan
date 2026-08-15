@@ -9,5 +9,3 @@ dependencies:
     rules:
     - if: target in [esp32p4, esp32h2]
   waveshare/esp_lcd_st7735: ^2.0.0
-  espressif/led_strip: ^3.0.0
-  esp-idf-lib/led_strip_spi: ^1.2.0
