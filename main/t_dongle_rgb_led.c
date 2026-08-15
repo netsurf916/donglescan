@@ -7,34 +7,57 @@
 
 static bool rgb_led_initialized;
 
-static void rgb_led_write_byte(uint8_t value)
+/*
+ * Match the software GPIO transfer used by the Pololu APA102 Arduino library
+ * used by LILYGO's T-Dongle-C5 example: data is set MSB-first, then sampled
+ * by the LED on the rising clock edge, and each bit finishes with clock low.
+ */
+static void rgb_led_transfer(uint8_t value)
 {
-    /* APA102 data is sampled on the rising clock edge, MSB first. */
     for (uint8_t mask = 0x80; mask != 0; mask >>= 1) {
-        gpio_set_level(RGB_LED_CLOCK_PIN, 0);
         gpio_set_level(RGB_LED_DATA_PIN, (value & mask) != 0);
         gpio_set_level(RGB_LED_CLOCK_PIN, 1);
+        gpio_set_level(RGB_LED_CLOCK_PIN, 0);
     }
+}
+
+static void rgb_led_start_frame(void)
+{
+    rgb_led_transfer(0x00);
+    rgb_led_transfer(0x00);
+    rgb_led_transfer(0x00);
+    rgb_led_transfer(0x00);
+}
+
+static void rgb_led_send_color(uint8_t red, uint8_t green, uint8_t blue,
+                               uint8_t brightness)
+{
+    brightness &= 0x1F;
+
+    rgb_led_transfer(0xE0 | brightness);
+    rgb_led_transfer(blue);
+    rgb_led_transfer(green);
+    rgb_led_transfer(red);
+}
+
+static void rgb_led_end_frame(void)
+{
+    /*
+     * Pololu's endFrame(count) sends (count + 14) / 16 zero bytes.  There is
+     * one APA102 on the T-Dongle C5, so exactly one zero byte is required.
+     */
+    rgb_led_transfer(0x00);
+
+    /* Leave both lines low, as Pololu's init()/endFrame() implementation does. */
+    gpio_set_level(RGB_LED_DATA_PIN, 0);
+    gpio_set_level(RGB_LED_CLOCK_PIN, 0);
 }
 
 static void rgb_led_write_frame(uint8_t red, uint8_t green, uint8_t blue)
 {
-    /* Start frame, one LED frame (BGR), and enough end clocks to latch it. */
-    for (int i = 0; i < 4; i++) {
-        rgb_led_write_byte(0x00);
-    }
-
-    rgb_led_write_byte(0xFF); /* Header plus maximum global brightness. */
-    rgb_led_write_byte(blue);
-    rgb_led_write_byte(green);
-    rgb_led_write_byte(red);
-
-    for (int i = 0; i < 4; i++) {
-        rgb_led_write_byte(0xFF);
-    }
-
-    gpio_set_level(RGB_LED_CLOCK_PIN, 0);
-    gpio_set_level(RGB_LED_DATA_PIN, 0);
+    rgb_led_start_frame();
+    rgb_led_send_color(red, green, blue, 31);
+    rgb_led_end_frame();
 }
 
 esp_err_t rgb_led_init(void)
@@ -53,9 +76,10 @@ esp_err_t rgb_led_init(void)
         return err;
     }
 
+    gpio_set_level(RGB_LED_DATA_PIN, 0);
+    gpio_set_level(RGB_LED_CLOCK_PIN, 0);
     rgb_led_initialized = true;
 
-    /* Do not inherit an indeterminate LED state across a reset. */
     return rgb_led_off();
 }
 
