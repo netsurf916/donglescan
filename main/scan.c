@@ -225,15 +225,12 @@ void app_main(void)
     }
     ESP_ERROR_CHECK( ret );
 
-    // Initialize the on-board RGB LED in its default off state
-    ESP_ERROR_CHECK( rgb_led_init() );
-
     // Initialize the screen
     ESP_ERROR_CHECK( lcd_init() );
     ESP_ERROR_CHECK( lcd_fill( LCD_BLACK ) );
 
-    ESP_ERROR_CHECK(rgb_led_set(16, 0, 0));
-    vTaskDelay(pdMS_TO_TICKS(40));
+    // Initialize the on-board RGB LED in its default off state
+    ESP_ERROR_CHECK( rgb_led_init() );
 
     while (1) {
         lcd_draw_char(
