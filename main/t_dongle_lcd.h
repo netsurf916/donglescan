@@ -1,0 +1,38 @@
+#pragma once
+
+#include "esp_err.h"
+
+#define LCD_BLACK       0x0000
+#define LCD_WHITE       0xFFFF
+#define LCD_RED         0x001F
+#define LCD_GREEN       0x07E0
+#define LCD_BLUE        0xF800
+#define LCD_YELLOW      0x07FF
+#define LCD_CYAN        0xFFE0
+#define LCD_MAGENTA     0xF81F
+
+#define LCD_HOST        SPI2_HOST
+
+#define LCD_PIN_MOSI    2
+#define LCD_PIN_MISO    7
+#define LCD_PIN_SCLK    6
+#define LCD_PIN_CS      10
+#define LCD_PIN_DC      3
+#define LCD_PIN_RST     1
+#define LCD_PIN_BL      0
+
+#define LCD_WIDTH       160
+#define LCD_HEIGHT      80
+
+esp_err_t lcd_init(void);
+esp_err_t lcd_fill(uint16_t color);
+
+void lcd_set_cursor(int x, int y);
+void lcd_get_cursor(int *x, int *y);
+void lcd_cursor_reset(void);
+void lcd_cursor_linefeed(void);
+void lcd_cursor_carriagereturn(void);
+void lcd_cursor_crlf(void);
+
+esp_err_t lcd_draw_char(char c, uint16_t fg, uint16_t bg);
+esp_err_t lcd_draw_text(const char *text, uint16_t fg, uint16_t bg);
