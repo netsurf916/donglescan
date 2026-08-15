@@ -14,17 +14,17 @@ static const char *TAG = "lcd";
 static esp_lcd_panel_handle_t panel = NULL;
 static volatile bool color_transfer_done = false;
 
-// Internal cursor for printing text
-static int lcd_cursor_x = 0;
-static int lcd_cursor_y = 0;
-
 /* 5x7 font, printable ASCII characters 0x20 through 0x7E.
  *
  * Each character consists of five columns.
  * Bit 0 is the top pixel; bit 6 is the bottom pixel.
  */
-static const uint8_t font_width = 6;
-static const uint8_t font_height = 8;
+static const uint8_t font_width = 6;    // Five glyph columns plus right spacing
+static const uint8_t font_height = 9;   // Top spacing, seven glyph rows, bottom spacing
+static const uint8_t line_start_x = 1;  // start 1 pixel in for readability
+static const uint8_t line_start_y = 4;  // Start 3 pixels down for overall spacing
+static int lcd_cursor_x = line_start_x; // X cursor index
+static int lcd_cursor_y = line_start_y; // Y cursor index
 static const uint8_t font_5x7[95][5] = {
     /* 20 ' ' */ {0x00, 0x00, 0x00, 0x00, 0x00},
     /* 21 '!' */ {0x00, 0x00, 0x5F, 0x00, 0x00},
@@ -313,22 +313,22 @@ void lcd_get_cursor(int *x, int *y)
 
 void lcd_cursor_reset(void)
 {
-    lcd_cursor_x = 0;
-    lcd_cursor_y = 0;
+    lcd_cursor_x = line_start_x;
+    lcd_cursor_y = line_start_y;
 }
 
 void lcd_cursor_linefeed(void)
 {
     lcd_cursor_y += font_height;
 
-    if (lcd_cursor_y >= LCD_HEIGHT) {
-        lcd_cursor_y = 0;
+    if ((lcd_cursor_y + font_height) >= LCD_HEIGHT) {
+        lcd_cursor_y = line_start_y;
     }
 }
 
 void lcd_cursor_carriagereturn(void)
 {
-    lcd_cursor_x = 0;
+    lcd_cursor_x = line_start_x;
 }
 
 void lcd_cursor_crlf(void)
@@ -337,12 +337,12 @@ void lcd_cursor_crlf(void)
     lcd_cursor_carriagereturn();
 }
 
-static void lcd_update_cursor(void)
+void lcd_update_cursor(void)
 {
     lcd_cursor_x += font_width;
 
     if (lcd_cursor_x + font_width > LCD_WIDTH) {
-        lcd_cursor_x = 0;
+        lcd_cursor_x = line_start_x;
         lcd_cursor_linefeed();
     }
 }
@@ -353,34 +353,42 @@ esp_err_t lcd_draw_char(char c, uint16_t fg, uint16_t bg)
         c = '?';
     }
 
-    if (lcd_cursor_x < 0 || lcd_cursor_y < 0 ||
-        lcd_cursor_x + font_width > LCD_WIDTH ||
+    const int left_spacing = lcd_cursor_x == line_start_x ? 1 : 0;
+    const int draw_x = lcd_cursor_x - left_spacing;
+    const int draw_width = font_width + left_spacing;
+
+    /*
+    if (draw_x < 0 || lcd_cursor_y < 0 ||
+        draw_x + draw_width > LCD_WIDTH ||
         lcd_cursor_y + font_height > LCD_HEIGHT) {
         return ESP_ERR_INVALID_SIZE;
     }
+    */
 
     const uint8_t *glyph = font_5x7[(uint8_t)c - 0x20];
 
-    uint16_t pixels[font_width * font_height];
+    uint16_t pixels[(font_width + 1) * font_height];
 
     for (int py = 0; py < font_height; py++) {
-        for (int px = 0; px < font_width; px++) {
+        for (int px = 0; px < draw_width; px++) {
             uint16_t color = bg;
+            const int glyph_x = px - left_spacing;
 
-            if (px < (font_width - 1) && py < (font_height - 1)) {
-                if (glyph[px] & (1U << py)) {
+            if (glyph_x >= 0 && glyph_x < (font_width - 1) &&
+                py > 0 && py < (font_height - 1)) {
+                if (glyph[glyph_x] & (1U << (py - 1))) {
                     color = fg;
                 }
             }
 
-            pixels[(py * font_width) + px] = color;
+            pixels[(py * draw_width) + px] = color;
         }
     }
 
     esp_err_t err = lcd_draw_bitmap(
-        lcd_cursor_x,
+        draw_x,
         lcd_cursor_y,
-        lcd_cursor_x + font_width,
+        draw_x + draw_width,
         lcd_cursor_y + font_height,
         pixels
     );

@@ -7,6 +7,8 @@
 #include "nvs_flash.h"
 #include "regex.h"
 #include "t_dongle_lcd.h"
+#include "t_dongle_rgb_led.h"
+#include "esp_random.h"
 
 #define DEFAULT_SCAN_LIST_SIZE CONFIG_EXAMPLE_SCAN_LIST_SIZE
 
@@ -155,6 +157,9 @@ static void array_2_channel_bitmap(const uint8_t channel_list[], const uint8_t c
 /* Initialize Wi-Fi as sta and set scan method */
 static void wifi_scan(void)
 {
+    /* Blue for the duration of the blocking scan. */
+    ESP_ERROR_CHECK(rgb_led_set(0, 0, 16));
+
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_t *sta_netif = esp_netif_create_default_wifi_sta();
@@ -176,6 +181,7 @@ static void wifi_scan(void)
     wifi_scan_config_t *scan_config = (wifi_scan_config_t *)calloc(1,sizeof(wifi_scan_config_t));
     if (!scan_config) {
         ESP_LOGE(TAG, "Memory Allocation for scan config failed!");
+        ESP_ERROR_CHECK(rgb_led_off());
         return;
     }
     array_2_channel_bitmap(channel_list, CHANNEL_LIST_SIZE, scan_config);
@@ -202,6 +208,11 @@ static void wifi_scan(void)
         }
         ESP_LOGI(TAG, "Channel \t\t%d", ap_info[i].primary);
     }
+
+    /* Brief green completion pulse, then return to the default off state. */
+    ESP_ERROR_CHECK(rgb_led_set(0, 16, 0));
+    vTaskDelay(pdMS_TO_TICKS(100));
+    ESP_ERROR_CHECK(rgb_led_off());
 }
 
 void app_main(void)
@@ -214,10 +225,25 @@ void app_main(void)
     }
     ESP_ERROR_CHECK( ret );
 
+    // Initialize the on-board RGB LED in its default off state
+    ESP_ERROR_CHECK( rgb_led_init() );
+
     // Initialize the screen
     ESP_ERROR_CHECK( lcd_init() );
-    ESP_ERROR_CHECK( lcd_fill( LCD_RED ) ); // red
+    ESP_ERROR_CHECK( lcd_fill( LCD_WHITE ) );
 
+    while (1) {
+        lcd_draw_char(
+            ' ' + (esp_random() % 95),
+            LCD_GREEN,
+            LCD_WHITE
+        );
+        ESP_ERROR_CHECK(rgb_led_set(0, 16, 0));
+        vTaskDelay(pdMS_TO_TICKS(10));
+        ESP_ERROR_CHECK(rgb_led_off());
+        vTaskDelay(pdMS_TO_TICKS(40));
+    }
+    /*
     lcd_draw_text(
         "Hello",
         LCD_WHITE,
@@ -229,6 +255,7 @@ void app_main(void)
         LCD_WHITE,
         LCD_BLACK
     );
+    */
 
-    wifi_scan();
+    //wifi_scan();
 }

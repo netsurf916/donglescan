@@ -38,6 +38,7 @@ void lcd_cursor_reset(void);
 void lcd_cursor_linefeed(void);
 void lcd_cursor_carriagereturn(void);
 void lcd_cursor_crlf(void);
+void lcd_update_cursor(void);
 
 esp_err_t lcd_draw_char(char c, uint16_t fg, uint16_t bg);
 esp_err_t lcd_draw_text(const char *text, uint16_t fg, uint16_t bg);
