@@ -9,10 +9,14 @@
 
 #include "t_dongle_lcd.h"
 
+#include <stdlib.h>
+
 static const char *TAG = "lcd";
 
 static esp_lcd_panel_handle_t panel = NULL;
 static volatile bool color_transfer_done = false;
+
+static uint16_t lcd_framebuffer[LCD_WIDTH * LCD_HEIGHT];
 
 static bool lcd_color_transfer_done(esp_lcd_panel_io_handle_t panel_io,
                                     esp_lcd_panel_io_event_data_t *edata,
@@ -434,6 +438,102 @@ esp_err_t lcd_draw_text(const char *text, uint16_t fg, uint16_t bg)
             return err;
         }
         text++;
+    }
+
+    return ESP_OK;
+}
+
+esp_err_t lcd_draw_pixel(int x, int y, uint16_t color)
+{
+    if (x < 0 || x >= LCD_WIDTH ||
+        y < 0 || y >= LCD_HEIGHT) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return lcd_draw_bitmap(
+        x,
+        y,
+        x + 1,
+        y + 1,
+        &color
+    );
+}
+
+esp_err_t lcd_fill_rect(int x, int y,
+                        int width, int height,
+                        uint16_t color)
+{
+    if (width <= 0 || height <= 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (x < 0 || y < 0 ||
+        x + width > LCD_WIDTH ||
+        y + height > LCD_HEIGHT) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /*
+     * Use a single scanline so we don't need a potentially large
+     * temporary framebuffer.
+     */
+    uint16_t row[LCD_WIDTH];
+
+    for (int i = 0; i < width; i++) {
+        row[i] = color;
+    }
+
+    for (int py = y; py < y + height; py++) {
+        esp_err_t err = lcd_draw_bitmap(
+            x,
+            py,
+            x + width,
+            py + 1,
+            row
+        );
+
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+
+    return ESP_OK;
+}
+
+esp_err_t lcd_draw_line(int x0, int y0,
+                        int x1, int y1,
+                        uint16_t color)
+{
+    int dx = abs(x1 - x0);
+    int sx = x0 < x1 ? 1 : -1;
+
+    int dy = -abs(y1 - y0);
+    int sy = y0 < y1 ? 1 : -1;
+
+    int err = dx + dy;
+
+    while (1) {
+        esp_err_t ret = lcd_draw_pixel(x0, y0, color);
+
+        if (ret != ESP_OK) {
+            return ret;
+        }
+
+        if (x0 == x1 && y0 == y1) {
+            break;
+        }
+
+        int e2 = 2 * err;
+
+        if (e2 >= dy) {
+            err += dy;
+            x0 += sx;
+        }
+
+        if (e2 <= dx) {
+            err += dx;
+            y0 += sy;
+        }
     }
 
     return ESP_OK;

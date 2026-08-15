@@ -53,3 +53,13 @@ void lcd_update_cursor(void);
 
 esp_err_t lcd_draw_char(char c, uint16_t fg, uint16_t bg);
 esp_err_t lcd_draw_text(const char *text, uint16_t fg, uint16_t bg);
+
+esp_err_t lcd_draw_pixel(int x, int y, uint16_t color);
+
+esp_err_t lcd_draw_line(int x0, int y0,
+                        int x1, int y1,
+                        uint16_t color);
+
+esp_err_t lcd_fill_rect(int x, int y,
+                        int width, int height,
+                        uint16_t color);
