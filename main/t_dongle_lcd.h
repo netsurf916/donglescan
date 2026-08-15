@@ -24,6 +24,11 @@
 #define LCD_WIDTH       160
 #define LCD_HEIGHT      80
 
+/* The 80x160 glass is offset inside the ST7735's 132x162 GRAM.  These are
+ * the offsets after rotating the panel into its 160x80 landscape layout. */
+#define LCD_X_GAP       1
+#define LCD_Y_GAP       26
+
 esp_err_t lcd_init(void);
 esp_err_t lcd_fill(uint16_t color);
 
