@@ -10,15 +10,34 @@
 
 static const char *TAG = "scan";
 
-#define WIFI_FIRST_CHANNEL       1
-#define WIFI_LAST_CHANNEL        13
-#define WIFI_CHANNEL_COUNT       (WIFI_LAST_CHANNEL - WIFI_FIRST_CHANNEL + 1)
+#define WIFI_2G_FIRST_CHANNEL    1
+#define WIFI_2G_LAST_CHANNEL     13
+#define WIFI_2G_CHANNEL_COUNT    (WIFI_2G_LAST_CHANNEL - WIFI_2G_FIRST_CHANNEL + 1)
 #define WIFI_OBSERVATION_MS      400
+
+static const uint8_t wifi_2g_channels[] = {
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
+};
+
+static const uint8_t wifi_5g_channels[] = {
+    36, 40, 44, 48,
+    52, 56, 60, 64,
+    100, 104, 108, 112,
+    116, 120, 124, 128,
+    132, 136, 140, 144,
+    149, 153, 157, 161, 165
+};
+
+#define WIFI_5G_CHANNEL_COUNT \
+    (sizeof(wifi_5g_channels) / sizeof(wifi_5g_channels[0]))
 
 static void wifi_init(void);
 static uint16_t wifi_scan_ch(uint8_t channel, uint32_t observation_ms);
+static esp_err_t wifi_select_band(wifi_band_mode_t band);
 
-static esp_err_t lcd_draw_bar_graph(const uint16_t *values,
+static esp_err_t lcd_draw_bar_graph(const char *title,
+                                    const uint8_t *channels,
+                                    const uint16_t *values,
                                     int count,
                                     uint16_t bar_color,
                                     uint16_t axis_color,
@@ -40,24 +59,41 @@ void app_main(void)
 
     wifi_init();
 
-    uint16_t channel_count[WIFI_CHANNEL_COUNT] = {0};
+    uint16_t channel_2g_count[WIFI_2G_CHANNEL_COUNT] = {0};
+    uint16_t channel_5g_count[WIFI_5G_CHANNEL_COUNT] = {0};
 
     while (1) {
-        for (uint8_t channel = WIFI_FIRST_CHANNEL;
-             channel <= WIFI_LAST_CHANNEL;
-             channel++) {
-            channel_count[channel - WIFI_FIRST_CHANNEL] =
-                wifi_scan_ch(channel, WIFI_OBSERVATION_MS);
+        ESP_ERROR_CHECK(wifi_select_band(WIFI_BAND_MODE_2G_ONLY));
 
-            /* Build the entire next frame in RAM, then make it visible with
-             * one full-screen transfer. */
-            ESP_ERROR_CHECK(lcd_draw_bar_graph(channel_count,
-                                               WIFI_CHANNEL_COUNT,
-                                               LCD_GREEN,
-                                               LCD_WHITE,
-                                               LCD_BLACK));
-            ESP_ERROR_CHECK(lcd_flush());
+        for (size_t i = 0; i < WIFI_2G_CHANNEL_COUNT; i++) {
+            channel_2g_count[i] =
+                wifi_scan_ch(wifi_2g_channels[i], WIFI_OBSERVATION_MS);
         }
+
+        ESP_ERROR_CHECK(lcd_draw_bar_graph("WiFi 2.4 GHz",
+                                           wifi_2g_channels,
+                                           channel_2g_count,
+                                           WIFI_2G_CHANNEL_COUNT,
+                                           LCD_GREEN,
+                                           LCD_WHITE,
+                                           LCD_BLACK));
+        ESP_ERROR_CHECK(lcd_flush());
+
+        ESP_ERROR_CHECK(wifi_select_band(WIFI_BAND_MODE_5G_ONLY));
+
+        for (size_t i = 0; i < WIFI_5G_CHANNEL_COUNT; i++) {
+            channel_5g_count[i] =
+                wifi_scan_ch(wifi_5g_channels[i], WIFI_OBSERVATION_MS);
+        }
+
+        ESP_ERROR_CHECK(lcd_draw_bar_graph("WiFi 5 GHz",
+                                           wifi_5g_channels,
+                                           channel_5g_count,
+                                           WIFI_5G_CHANNEL_COUNT,
+                                           LCD_CYAN,
+                                           LCD_WHITE,
+                                           LCD_BLACK));
+        ESP_ERROR_CHECK(lcd_flush());
     }
 }
 
@@ -72,6 +108,15 @@ static void wifi_init(void)
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
+}
+
+static esp_err_t wifi_select_band(wifi_band_mode_t band)
+{
+    esp_err_t err = esp_wifi_set_band_mode(band);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Unable to select WiFi band: %s", esp_err_to_name(err));
+    }
+    return err;
 }
 
 static uint16_t wifi_scan_ch(uint8_t channel, uint32_t observation_ms)
@@ -102,13 +147,17 @@ static uint16_t wifi_scan_ch(uint8_t channel, uint32_t observation_ms)
     return ap_count;
 }
 
-static esp_err_t lcd_draw_bar_graph(const uint16_t *values,
+static esp_err_t lcd_draw_bar_graph(const char *title,
+                                    const uint8_t *channels,
+                                    const uint16_t *values,
                                     int count,
                                     uint16_t bar_color,
                                     uint16_t axis_color,
                                     uint16_t background)
 {
-    if (values == NULL || count <= 0) return ESP_ERR_INVALID_ARG;
+    if (title == NULL || channels == NULL || values == NULL || count <= 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
 
     const int graph_x = 8;
     const int graph_y = 10;
@@ -124,8 +173,8 @@ static esp_err_t lcd_draw_bar_graph(const uint16_t *values,
 
     ESP_ERROR_CHECK(lcd_fill(background));
 
-    lcd_set_cursor(10, 0);
-    ESP_ERROR_CHECK(lcd_draw_text("WiFi Channels", axis_color, background));
+    lcd_set_cursor(4, 0);
+    ESP_ERROR_CHECK(lcd_draw_text(title, axis_color, background));
 
     ESP_ERROR_CHECK(lcd_draw_line(graph_x, graph_y,
                                   graph_x, graph_bottom, axis_color));
@@ -171,22 +220,31 @@ static esp_err_t lcd_draw_bar_graph(const uint16_t *values,
                                       x, graph_bottom + 2, axis_color));
     }
 
-    static const int label_channels[] = {1, 6, 11, 13};
-    for (size_t i = 0; i < sizeof(label_channels) / sizeof(label_channels[0]); i++) {
-        int channel = label_channels[i];
-        if (channel > count) continue;
+    /* Labels come from the actual channel array.  Label only enough bars to
+     * remain readable on the 80-pixel-wide display.  This is important for
+     * 5 GHz, where channel numbers are sparse rather than 1-based indices. */
+    int min_label_spacing = 16;
+    int last_label_right = -min_label_spacing;
 
-        int index = channel - 1;
-        int x = graph_x + 2 + index * slot_width + slot_width / 2;
-        snprintf(label, sizeof(label), "%d", channel);
+    for (int i = 0; i < count; i++) {
+        int x = graph_x + 2 + i * slot_width + slot_width / 2;
+        snprintf(label, sizeof(label), "%u", channels[i]);
 
         int text_width = strlen(label) * 6;
         int text_x = x - text_width / 2;
         if (text_x < 0) text_x = 0;
         if (text_x + text_width > LCD_WIDTH) text_x = LCD_WIDTH - text_width;
 
+        /* Always try the first and last channel; otherwise skip labels that
+         * would collide with the previous one. */
+        if (i != 0 && i != count - 1 &&
+            text_x < last_label_right + 2) {
+            continue;
+        }
+
         lcd_set_cursor(text_x, graph_bottom + 4);
         ESP_ERROR_CHECK(lcd_draw_text(label, axis_color, background));
+        last_label_right = text_x + text_width;
     }
 
     return ESP_OK;
