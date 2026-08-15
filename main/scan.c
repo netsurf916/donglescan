@@ -238,6 +238,7 @@ void app_main(void)
             LCD_GREEN,
             LCD_BLACK
         );
+        vTaskDelay(pdMS_TO_TICKS(20));
     }
 
     //wifi_scan();
