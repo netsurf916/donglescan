@@ -167,33 +167,68 @@ static esp_err_t wifi_select_band( wifi_band_mode_t a_band )
     return err;
 }
 
-static uint16_t wifi_scan_ch( uint8_t a_channel, uint32_t a_observation_ms )
+static uint16_t wifi_scan_ch(uint8_t channel, uint32_t observation_ms)
 {
-    wifi_scan_config_t scan_config =
-    {
+    wifi_scan_config_t scan_config = {
         .ssid = NULL,
         .bssid = NULL,
-        .channel = a_channel,
+        .channel = channel,
         .show_hidden = true,
         .scan_type = WIFI_SCAN_TYPE_PASSIVE,
-        .scan_time = { .passive = a_observation_ms },
+        .scan_time = {
+            .passive = observation_ms,
+        },
     };
 
-    esp_err_t err = esp_wifi_scan_start( &scan_config, true );
-    if( err != ESP_OK )
-    {
-        ESP_LOGE( TAG, "Scan failed on channel %u: %s",
-                  a_channel, esp_err_to_name( err ) );
+    esp_err_t err = esp_wifi_scan_start(&scan_config, true);
+
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Scan failed on channel %u: %s",
+                 channel, esp_err_to_name(err));
         return 0;
     }
 
     uint16_t ap_count = 0;
-    err = esp_wifi_scan_get_ap_num( &ap_count );
-    if( err != ESP_OK )
-    {
-        ESP_LOGE( TAG, "Unable to get AP count for channel %u: %s",
-                  a_channel, esp_err_to_name( err ) );
-        return 0;
+
+    ESP_ERROR_CHECK(
+        esp_wifi_scan_get_ap_num(&ap_count)
+    );
+
+    /*
+     * Fetch the records so ESP-IDF releases the scan-result
+     * storage associated with this scan.
+     */
+    if (ap_count > 0) {
+        wifi_ap_record_t *records =
+            malloc(ap_count * sizeof(wifi_ap_record_t));
+
+        if (records != NULL) {
+            uint16_t number = ap_count;
+
+            err = esp_wifi_scan_get_ap_records(
+                &number,
+                records
+            );
+
+            if (err == ESP_OK) {
+                /*
+                 * Diagnostic: verify what channel the driver
+                 * says each result actually belongs to.
+                 */
+                for (int i = 0; i < number; i++) {
+                    ESP_LOGI(
+                        TAG,
+                        "requested=%u found=%u SSID=%s RSSI=%d",
+                        channel,
+                        records[i].primary,
+                        records[i].ssid,
+                        records[i].rssi
+                    );
+                }
+            }
+
+            free(records);
+        }
     }
 
     return ap_count;
