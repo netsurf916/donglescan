@@ -12,6 +12,7 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *TAG = "scan";
@@ -50,6 +51,9 @@ static void wifi_init( void );
  * @param a_observation_ms Passive observation time in milliseconds.
  * @return Number of access points observed; zero if none are found or the
  *         scan fails.
+ * @details Scan records are retrieved after each scan so ESP-IDF can release
+ *          the memory allocated for the scan results. Each returned record is
+ *          also logged with its reported primary channel for diagnostics.
  */
 static uint16_t wifi_scan_ch( uint8_t a_channel, uint32_t a_observation_ms );
 
@@ -142,6 +146,9 @@ void app_main( void )
     }
 }
 
+/**
+ * @brief Initialize ESP-IDF networking and start WiFi in station mode.
+ */
 static void wifi_init( void )
 {
     ESP_ERROR_CHECK( esp_netif_init() );
@@ -156,6 +163,11 @@ static void wifi_init( void )
     ESP_ERROR_CHECK( esp_wifi_start() );
 }
 
+/**
+ * @brief Select the WiFi radio band used for subsequent scans.
+ * @param a_band ESP-IDF WiFi band mode.
+ * @return ESP_OK on success; an ESP-IDF error code on failure.
+ */
 static esp_err_t wifi_select_band( wifi_band_mode_t a_band )
 {
     esp_err_t err = esp_wifi_set_band_mode( a_band );
@@ -167,73 +179,93 @@ static esp_err_t wifi_select_band( wifi_band_mode_t a_band )
     return err;
 }
 
-static uint16_t wifi_scan_ch(uint8_t channel, uint32_t observation_ms)
+/**
+ * @brief Scan one WiFi channel and return the number of observed APs.
+ * @param a_channel Channel number to observe.
+ * @param a_observation_ms Passive observation time in milliseconds.
+ * @return Number of access points observed; zero if the scan fails.
+ * @details Retrieves the AP records after counting them so the WiFi driver can
+ *          release its scan-result storage. The records are logged to compare
+ *          the requested channel with the primary channel reported by ESP-IDF.
+ */
+static uint16_t wifi_scan_ch( uint8_t a_channel, uint32_t a_observation_ms )
 {
-    wifi_scan_config_t scan_config = {
+    wifi_scan_config_t scan_config =
+    {
         .ssid = NULL,
         .bssid = NULL,
-        .channel = channel,
+        .channel = a_channel,
         .show_hidden = true,
         .scan_type = WIFI_SCAN_TYPE_PASSIVE,
-        .scan_time = {
-            .passive = observation_ms,
+        .scan_time =
+        {
+            .passive = a_observation_ms,
         },
     };
 
-    esp_err_t err = esp_wifi_scan_start(&scan_config, true);
-
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "Scan failed on channel %u: %s",
-                 channel, esp_err_to_name(err));
+    esp_err_t err = esp_wifi_scan_start( &scan_config, true );
+    if( err != ESP_OK )
+    {
+        ESP_LOGE( TAG, "Scan failed on channel %u: %s",
+                  a_channel, esp_err_to_name( err ) );
         return 0;
     }
 
     uint16_t ap_count = 0;
+    err = esp_wifi_scan_get_ap_num( &ap_count );
+    if( err != ESP_OK )
+    {
+        ESP_LOGE( TAG, "Unable to get AP count for channel %u: %s",
+                  a_channel, esp_err_to_name( err ) );
+        return 0;
+    }
 
-    ESP_ERROR_CHECK(
-        esp_wifi_scan_get_ap_num(&ap_count)
-    );
-
-    /*
-     * Fetch the records so ESP-IDF releases the scan-result
-     * storage associated with this scan.
-     */
-    if (ap_count > 0) {
-        wifi_ap_record_t *records =
-            malloc(ap_count * sizeof(wifi_ap_record_t));
-
-        if (records != NULL) {
-            uint16_t number = ap_count;
-
-            err = esp_wifi_scan_get_ap_records(
-                &number,
-                records
-            );
-
-            if (err == ESP_OK) {
-                /*
-                 * Diagnostic: verify what channel the driver
-                 * says each result actually belongs to.
-                 */
-                for (int i = 0; i < number; i++) {
-                    ESP_LOGI(
-                        TAG,
-                        "requested=%u found=%u SSID=%s RSSI=%d",
-                        channel,
-                        records[i].primary,
-                        records[i].ssid,
-                        records[i].rssi
-                    );
-                }
-            }
-
-            free(records);
+    if( ap_count > 0 )
+    {
+        wifi_ap_record_t *records = malloc( ap_count * sizeof( wifi_ap_record_t ) );
+        if( records == NULL )
+        {
+            ESP_LOGE( TAG, "Unable to allocate records for channel %u", a_channel );
+            return ap_count;
         }
+
+        uint16_t number = ap_count;
+        err = esp_wifi_scan_get_ap_records( &number, records );
+        if( err == ESP_OK )
+        {
+            for( uint16_t i = 0; i < number; i++ )
+            {
+                ESP_LOGI( TAG,
+                          "requested=%u found=%u SSID=%s RSSI=%d",
+                          a_channel,
+                          records[i].primary,
+                          records[i].ssid,
+                          records[i].rssi );
+            }
+        }
+        else
+        {
+            ESP_LOGE( TAG, "Unable to get AP records for channel %u: %s",
+                      a_channel, esp_err_to_name( err ) );
+        }
+
+        free( records );
     }
 
     return ap_count;
 }
 
+/**
+ * @brief Render a channel-count bar graph into the LCD framebuffer.
+ * @param a_title Graph title.
+ * @param a_channels Channel numbers represented by the bars.
+ * @param a_values Access-point counts corresponding to a_channels.
+ * @param a_count Number of channels and values.
+ * @param a_bar_color RGB565 bar color.
+ * @param a_axis_color RGB565 axis, grid, and label color.
+ * @param a_background RGB565 background color.
+ * @return ESP_OK on success; an ESP-IDF error code on failure.
+ */
 static esp_err_t lcd_draw_bar_graph( const char *a_title,
                                      const uint8_t *a_channels,
                                      const uint16_t *a_values,
