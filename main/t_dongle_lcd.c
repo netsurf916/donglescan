@@ -14,6 +14,13 @@ static const char *TAG = "lcd";
 static esp_lcd_panel_handle_t panel = NULL;
 static volatile bool color_transfer_done = false;
 
+static bool lcd_color_transfer_done(esp_lcd_panel_io_handle_t panel_io,
+                                    esp_lcd_panel_io_event_data_t *edata,
+                                    void *user_ctx);
+
+static esp_err_t lcd_draw_bitmap(int x_start, int y_start, int x_end,
+                                 int y_end, const void *pixels);
+
 /* 5x7 font, printable ASCII characters 0x20 through 0x7E.
  *
  * Each character consists of five columns.
@@ -128,42 +135,6 @@ static const uint8_t font_5x7[95][5] = {
     /* 7E '~' */ {0x08, 0x04, 0x08, 0x10, 0x08},
 };
 
-/* esp_lcd's SPI color transfers are asynchronous.  In particular, a text
- * glyph must not leave the stack while DMA is still reading it. */
-static bool lcd_color_transfer_done(esp_lcd_panel_io_handle_t panel_io,
-                                    esp_lcd_panel_io_event_data_t *edata,
-                                    void *user_ctx)
-{
-    (void)panel_io;
-    (void)edata;
-
-    *(volatile bool *)user_ctx = true;
-    return false;
-}
-
-static esp_err_t lcd_draw_bitmap(int x_start, int y_start, int x_end,
-                                 int y_end, const void *pixels)
-{
-    if (panel == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    color_transfer_done = false;
-    esp_err_t err = esp_lcd_panel_draw_bitmap(panel, x_start, y_start,
-                                               x_end, y_end, pixels);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    /* The longest transfer is a full frame (about 10 ms at 20 MHz).  Polling
-     * here keeps the pixel-buffer lifetime rule local without coupling this
-     * small driver to FreeRTOS synchronization APIs. */
-    while (!color_transfer_done) {
-    }
-
-    return ESP_OK;
-}
-
 esp_err_t lcd_init(void)
 {
     esp_err_t err;
@@ -242,7 +213,7 @@ esp_err_t lcd_init(void)
      */
     esp_lcd_panel_dev_config_t panel_cfg = {
         .reset_gpio_num = LCD_PIN_RST,
-        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
+        .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
         .bits_per_pixel = 16,
     };
 
@@ -265,6 +236,11 @@ esp_err_t lcd_init(void)
     ESP_ERROR_CHECK(esp_lcd_panel_set_gap(panel, LCD_X_GAP, LCD_Y_GAP));
 
     /*
+     * Set the inversion to enabled
+     */
+    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(panel, true));
+
+    /*
      * Turn display on, then enable backlight.
      */
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(panel, true));
@@ -272,6 +248,42 @@ esp_err_t lcd_init(void)
     gpio_set_level(LCD_PIN_BL, 0);
 
     ESP_LOGI(TAG, "T-Dongle-C5 LCD initialized");
+
+    return ESP_OK;
+}
+
+/* esp_lcd's SPI color transfers are asynchronous.  In particular, a text
+ * glyph must not leave the stack while DMA is still reading it. */
+static bool lcd_color_transfer_done(esp_lcd_panel_io_handle_t panel_io,
+                                    esp_lcd_panel_io_event_data_t *edata,
+                                    void *user_ctx)
+{
+    (void)panel_io;
+    (void)edata;
+
+    *(volatile bool *)user_ctx = true;
+    return false;
+}
+
+static esp_err_t lcd_draw_bitmap(int x_start, int y_start, int x_end,
+                                 int y_end, const void *pixels)
+{
+    if (panel == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    color_transfer_done = false;
+    esp_err_t err = esp_lcd_panel_draw_bitmap(panel, x_start, y_start,
+                                               x_end, y_end, pixels);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    /* The longest transfer is a full frame (about 10 ms at 20 MHz).  Polling
+     * here keeps the pixel-buffer lifetime rule local without coupling this
+     * small driver to FreeRTOS synchronization APIs. */
+    while (!color_transfer_done) {
+    }
 
     return ESP_OK;
 }

@@ -230,32 +230,18 @@ void app_main(void)
 
     // Initialize the screen
     ESP_ERROR_CHECK( lcd_init() );
-    ESP_ERROR_CHECK( lcd_fill( LCD_WHITE ) );
+    ESP_ERROR_CHECK( lcd_fill( LCD_BLACK ) );
+
+    ESP_ERROR_CHECK(rgb_led_set(16, 0, 0));
+    vTaskDelay(pdMS_TO_TICKS(40));
 
     while (1) {
         lcd_draw_char(
             ' ' + (esp_random() % 95),
             LCD_GREEN,
-            LCD_WHITE
+            LCD_BLACK
         );
-        ESP_ERROR_CHECK(rgb_led_set(0, 16, 0));
-        vTaskDelay(pdMS_TO_TICKS(10));
-        ESP_ERROR_CHECK(rgb_led_off());
-        vTaskDelay(pdMS_TO_TICKS(40));
     }
-    /*
-    lcd_draw_text(
-        "Hello",
-        LCD_WHITE,
-        LCD_BLACK
-    );
-    lcd_cursor_crlf();
-    lcd_draw_text(
-        "World!",
-        LCD_WHITE,
-        LCD_BLACK
-    );
-    */
 
     //wifi_scan();
 }
