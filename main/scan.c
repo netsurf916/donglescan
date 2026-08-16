@@ -17,7 +17,7 @@
 
 static const char *TAG = "scan";
 
-#define WIFI_OBSERVATION_MS      400
+#define WIFI_OBSERVATION_MS 200
 
 static const uint8_t wifi_2g_channels[] =
 {
@@ -405,7 +405,7 @@ static esp_err_t lcd_draw_bar_graph( const char *a_title,
     int min_label_spacing = 16;
     int last_label_right = -min_label_spacing;
 
-    for( int i = 0; i < a_count; i++ )
+    for( int i = 0; i < a_count; i+=2 )
     {
         int x = graph_x + 2 + i * slot_width + slot_width / 2;
         snprintf( label, sizeof( label ), "%u", a_channels[i] );
