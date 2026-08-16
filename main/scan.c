@@ -1,6 +1,6 @@
 /**
     scan.c : T-Dongle C5 WiFi scanner
-    Description: Scans 2.4 GHz and 5 GHz WiFi channels and displays channel
+    Description: Scans 2.4 GHz and 5 GHz WiFi bands and displays channel
                  utilization as LCD bar graphs.
 */
 
@@ -17,15 +17,15 @@
 
 static const char *TAG = "scan";
 
-#define WIFI_2G_FIRST_CHANNEL    1
-#define WIFI_2G_LAST_CHANNEL     13
-#define WIFI_2G_CHANNEL_COUNT    ( WIFI_2G_LAST_CHANNEL - WIFI_2G_FIRST_CHANNEL + 1 )
 #define WIFI_OBSERVATION_MS      400
 
 static const uint8_t wifi_2g_channels[] =
 {
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
 };
+
+#define WIFI_2G_CHANNEL_COUNT \
+    ( sizeof( wifi_2g_channels ) / sizeof( wifi_2g_channels[0] ) )
 
 static const uint8_t wifi_5g_channels[] =
 {
@@ -46,23 +46,22 @@ static const uint8_t wifi_5g_channels[] =
 static void wifi_init( void );
 
 /**
- * @brief Scan one WiFi channel for access points.
- * @param a_channel Channel number to observe.
- * @param a_observation_ms Passive observation time in milliseconds.
- * @return Number of access points observed; zero if none are found or the
- *         scan fails.
- * @details Scan records are retrieved after each scan so ESP-IDF can release
- *          the memory allocated for the scan results. Each returned record is
- *          also logged with its reported primary channel for diagnostics.
- */
-static uint16_t wifi_scan_ch( uint8_t a_channel, uint32_t a_observation_ms );
-
-/**
- * @brief Select the WiFi radio band used for subsequent scans.
- * @param a_band ESP-IDF WiFi band mode.
+ * @brief Scan a WiFi band using an ESP-IDF channel bitmap.
+ * @param a_band WiFi band to scan.
+ * @param a_channels Channel numbers represented in the result array.
+ * @param a_channel_count Number of entries in a_channels and a_counts.
+ * @param a_observation_ms Passive observation time per channel in milliseconds.
+ * @param a_counts Output array populated with AP counts for each channel.
  * @return ESP_OK on success; an ESP-IDF error code on failure.
+ * @details The scan is performed once for the complete selected band. Returned
+ *          AP records are grouped by their reported primary channel to produce
+ *          the per-channel counts used by the LCD graph.
  */
-static esp_err_t wifi_select_band( wifi_band_mode_t a_band );
+static esp_err_t wifi_scan_band( wifi_band_t a_band,
+                                 const uint8_t *a_channels,
+                                 size_t a_channel_count,
+                                 uint32_t a_observation_ms,
+                                 uint16_t *a_counts );
 
 /**
  * @brief Render a channel-count bar graph into the LCD framebuffer.
@@ -86,7 +85,8 @@ static esp_err_t lcd_draw_bar_graph( const char *a_title,
 /**
  * @brief Application entry point.
  * @details Initializes persistent storage, LCD, and WiFi, then continuously
- *          alternates complete 2.4 GHz and 5 GHz scans on the display.
+ *          alternates complete bitmap-based 2.4 GHz and 5 GHz scans on the
+ *          display.
  */
 void app_main( void )
 {
@@ -110,13 +110,11 @@ void app_main( void )
 
     while( 1 )
     {
-        ESP_ERROR_CHECK( wifi_select_band( WIFI_BAND_MODE_2G_ONLY ) );
-
-        for( size_t i = 0; i < WIFI_2G_CHANNEL_COUNT; i++ )
-        {
-            channel_2g_count[i] = wifi_scan_ch( wifi_2g_channels[i],
-                                                WIFI_OBSERVATION_MS );
-        }
+        ESP_ERROR_CHECK( wifi_scan_band( WIFI_BAND_2G,
+                                         wifi_2g_channels,
+                                         WIFI_2G_CHANNEL_COUNT,
+                                         WIFI_OBSERVATION_MS,
+                                         channel_2g_count ) );
 
         ESP_ERROR_CHECK( lcd_draw_bar_graph( "WiFi 2.4 GHz",
                                              wifi_2g_channels,
@@ -127,13 +125,11 @@ void app_main( void )
                                              LCD_BLACK ) );
         ESP_ERROR_CHECK( lcd_flush() );
 
-        ESP_ERROR_CHECK( wifi_select_band( WIFI_BAND_MODE_5G_ONLY ) );
-
-        for( size_t i = 0; i < WIFI_5G_CHANNEL_COUNT; i++ )
-        {
-            channel_5g_count[i] = wifi_scan_ch( wifi_5g_channels[i],
-                                                WIFI_OBSERVATION_MS );
-        }
+        ESP_ERROR_CHECK( wifi_scan_band( WIFI_BAND_5G,
+                                         wifi_5g_channels,
+                                         WIFI_5G_CHANNEL_COUNT,
+                                         WIFI_OBSERVATION_MS,
+                                         channel_5g_count ) );
 
         ESP_ERROR_CHECK( lcd_draw_bar_graph( "WiFi 5 GHz",
                                              wifi_5g_channels,
@@ -164,95 +160,140 @@ static void wifi_init( void )
 }
 
 /**
- * @brief Select the WiFi radio band used for subsequent scans.
- * @param a_band ESP-IDF WiFi band mode.
+ * @brief Scan a complete WiFi band and count APs by primary channel.
+ * @param a_band WiFi band to scan.
+ * @param a_channels Channel numbers represented in the result array.
+ * @param a_channel_count Number of entries in a_channels and a_counts.
+ * @param a_observation_ms Passive observation time per channel in milliseconds.
+ * @param a_counts Output array populated with AP counts for each channel.
  * @return ESP_OK on success; an ESP-IDF error code on failure.
  */
-static esp_err_t wifi_select_band( wifi_band_mode_t a_band )
+static esp_err_t wifi_scan_band( wifi_band_t a_band,
+                                 const uint8_t *a_channels,
+                                 size_t a_channel_count,
+                                 uint32_t a_observation_ms,
+                                 uint16_t *a_counts )
 {
-    esp_err_t err = esp_wifi_set_band_mode( a_band );
-    if( err != ESP_OK )
+    if( a_channels == NULL || a_counts == NULL || a_channel_count == 0 )
     {
-        ESP_LOGE( TAG, "Unable to select WiFi band: %s", esp_err_to_name( err ) );
+        return ESP_ERR_INVALID_ARG;
     }
 
-    return err;
-}
-
-/**
- * @brief Scan one WiFi channel and return the number of observed APs.
- * @param a_channel Channel number to observe.
- * @param a_observation_ms Passive observation time in milliseconds.
- * @return Number of access points observed; zero if the scan fails.
- * @details Retrieves the AP records after counting them so the WiFi driver can
- *          release its scan-result storage. The records are logged to compare
- *          the requested channel with the primary channel reported by ESP-IDF.
- */
-static uint16_t wifi_scan_ch( uint8_t a_channel, uint32_t a_observation_ms )
-{
+    wifi_band_mode_t band_mode;
     wifi_scan_config_t scan_config =
     {
         .ssid = NULL,
         .bssid = NULL,
-        .channel = a_channel,
+        .channel = 0,
         .show_hidden = true,
         .scan_type = WIFI_SCAN_TYPE_PASSIVE,
         .scan_time =
         {
             .passive = a_observation_ms,
         },
+        .channel_bitmap =
+        {
+            .ghz_2_channels = 1U,
+            .ghz_5_channels = 1U,
+        },
     };
 
-    esp_err_t err = esp_wifi_scan_start( &scan_config, true );
+    memset( a_counts, 0, a_channel_count * sizeof( a_counts[0] ) );
+
+    if( a_band == WIFI_BAND_2G )
+    {
+        band_mode = WIFI_BAND_MODE_2G_ONLY;
+        scan_config.channel_bitmap.ghz_2_channels = 0;
+
+        for( size_t i = 0; i < a_channel_count; i++ )
+        {
+            scan_config.channel_bitmap.ghz_2_channels |= CHANNEL_TO_BIT( a_channels[i] );
+        }
+    }
+    else if( a_band == WIFI_BAND_5G )
+    {
+        band_mode = WIFI_BAND_MODE_5G_ONLY;
+        scan_config.channel_bitmap.ghz_5_channels = 0;
+
+        for( size_t i = 0; i < a_channel_count; i++ )
+        {
+            scan_config.channel_bitmap.ghz_5_channels |= CHANNEL_TO_BIT( a_channels[i] );
+        }
+    }
+    else
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t err = esp_wifi_set_band_mode( band_mode );
     if( err != ESP_OK )
     {
-        ESP_LOGE( TAG, "Scan failed on channel %u: %s",
-                  a_channel, esp_err_to_name( err ) );
-        return 0;
+        ESP_LOGE( TAG, "Unable to select WiFi band: %s", esp_err_to_name( err ) );
+        return err;
+    }
+
+    err = esp_wifi_scan_start( &scan_config, true );
+    if( err != ESP_OK )
+    {
+        ESP_LOGE( TAG, "Band scan failed: %s", esp_err_to_name( err ) );
+        return err;
     }
 
     uint16_t ap_count = 0;
     err = esp_wifi_scan_get_ap_num( &ap_count );
     if( err != ESP_OK )
     {
-        ESP_LOGE( TAG, "Unable to get AP count for channel %u: %s",
-                  a_channel, esp_err_to_name( err ) );
-        return 0;
+        ESP_LOGE( TAG, "Unable to get AP count: %s", esp_err_to_name( err ) );
+        return err;
     }
 
-    if( ap_count > 0 )
+    if( ap_count == 0 )
     {
-        wifi_ap_record_t *records = malloc( ap_count * sizeof( wifi_ap_record_t ) );
-        if( records == NULL )
-        {
-            ESP_LOGE( TAG, "Unable to allocate records for channel %u", a_channel );
-            return ap_count;
-        }
+        ESP_LOGI( TAG, "%s scan found no APs",
+                  a_band == WIFI_BAND_2G ? "2.4 GHz" : "5 GHz" );
+        return ESP_OK;
+    }
 
-        uint16_t number = ap_count;
-        err = esp_wifi_scan_get_ap_records( &number, records );
-        if( err == ESP_OK )
+    wifi_ap_record_t *records = calloc( ap_count, sizeof( wifi_ap_record_t ) );
+    if( records == NULL )
+    {
+        ESP_LOGE( TAG, "Unable to allocate %u AP records", ap_count );
+        return ESP_ERR_NO_MEM;
+    }
+
+    uint16_t number = ap_count;
+    err = esp_wifi_scan_get_ap_records( &number, records );
+    if( err != ESP_OK )
+    {
+        ESP_LOGE( TAG, "Unable to get AP records: %s", esp_err_to_name( err ) );
+        free( records );
+        return err;
+    }
+
+    for( uint16_t record = 0; record < number; record++ )
+    {
+        for( size_t channel = 0; channel < a_channel_count; channel++ )
         {
-            for( uint16_t i = 0; i < number; i++ )
+            if( records[record].primary == a_channels[channel] )
             {
-                ESP_LOGI( TAG,
-                          "requested=%u found=%u SSID=%s RSSI=%d",
-                          a_channel,
-                          records[i].primary,
-                          records[i].ssid,
-                          records[i].rssi );
+                a_counts[channel]++;
+                break;
             }
         }
-        else
-        {
-            ESP_LOGE( TAG, "Unable to get AP records for channel %u: %s",
-                      a_channel, esp_err_to_name( err ) );
-        }
 
-        free( records );
+        ESP_LOGI( TAG,
+                  "%s channel=%u SSID=%s RSSI=%d",
+                  a_band == WIFI_BAND_2G ? "2.4 GHz" : "5 GHz",
+                  records[record].primary,
+                  records[record].ssid,
+                  records[record].rssi );
     }
 
-    return ap_count;
+    ESP_LOGI( TAG, "%s scan found %u APs",
+              a_band == WIFI_BAND_2G ? "2.4 GHz" : "5 GHz", number );
+
+    free( records );
+    return ESP_OK;
 }
 
 /**
